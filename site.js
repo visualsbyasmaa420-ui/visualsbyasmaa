@@ -4,9 +4,12 @@ let allCategories = [];
 let allWorks = [];
 
 document.addEventListener("DOMContentLoaded", async () => {
-  document.getElementById("current-year").textContent = new Date().getFullYear();
-  if (APP_CONFIG?.VOID_META?.footerCredit) {
-    document.getElementById("void-credit").textContent = APP_CONFIG.VOID_META.footerCredit;
+  const yearEl = document.getElementById("current-year");
+  if (yearEl) yearEl.textContent = new Date().getFullYear();
+
+  const voidCreditEl = document.getElementById("void-credit");
+  if (voidCreditEl && APP_CONFIG?.VOID_META?.footerCredit) {
+    voidCreditEl.textContent = APP_CONFIG.VOID_META.footerCredit;
   }
 
   initBriefForm();
@@ -30,25 +33,31 @@ async function loadSiteSettings() {
     if (error) throw error;
     if (!data) return;
 
-    if (data.hero_subtitle) {
-      document.getElementById("hero-subtitle").textContent = data.hero_subtitle;
+    const subtitleEl = document.getElementById("hero-subtitle");
+    if (subtitleEl && data.hero_subtitle) {
+      subtitleEl.textContent = data.hero_subtitle;
     }
-    if (data.about_text && data.about_text.trim() !== "") {
-      document.getElementById("about-text").textContent = data.about_text;
+
+    const aboutEl = document.getElementById("about-text");
+    if (aboutEl && data.about_text && data.about_text.trim() !== "") {
+      aboutEl.textContent = data.about_text;
     }
-    if (data.contact_email) {
-      const emailLink = document.getElementById("contact-email-link");
+
+    const emailLink = document.getElementById("contact-email-link");
+    if (emailLink && data.contact_email) {
       emailLink.textContent = data.contact_email;
       emailLink.href = `mailto:${data.contact_email}`;
     }
 
     const socialContainer = document.getElementById("social-links");
-    socialContainer.innerHTML = "";
-    if (data.instagram_url) {
-      socialContainer.innerHTML += `<a href="${escapeHtml(data.instagram_url)}" target="_blank" rel="noopener">Instagram</a>`;
-    }
-    if (data.behance_url) {
-      socialContainer.innerHTML += `<a href="${escapeHtml(data.behance_url)}" target="_blank" rel="noopener">Behance</a>`;
+    if (socialContainer) {
+      socialContainer.innerHTML = "";
+      if (data.instagram_url) {
+        socialContainer.innerHTML += `<a href="${escapeHtml(data.instagram_url)}" target="_blank" rel="noopener">Instagram</a>`;
+      }
+      if (data.behance_url) {
+        socialContainer.innerHTML += `<a href="${escapeHtml(data.behance_url)}" target="_blank" rel="noopener">Behance</a>`;
+      }
     }
   } catch (err) {
     console.warn("Using default site settings:", err.message);
@@ -76,15 +85,18 @@ async function loadCategoriesAndWorks() {
     renderWorks("videos", "all");
   } catch (err) {
     console.error("Error loading portfolio:", err.message);
-    document.getElementById("photo-grid").innerHTML = `<p class="empty-state">Unable to load photography right now.</p>`;
-    document.getElementById("video-grid").innerHTML = `<p class="empty-state">Unable to load videos right now.</p>`;
+    const photoGrid = document.getElementById("photo-grid");
+    const videoGrid = document.getElementById("video-grid");
+    if (photoGrid) photoGrid.innerHTML = `<p class="empty-state">Unable to load photography right now.</p>`;
+    if (videoGrid) videoGrid.innerHTML = `<p class="empty-state">Unable to load videos right now.</p>`;
   }
 }
 
 function renderFilterButtons(sectionType, containerId) {
   const container = document.getElementById(containerId);
-  const sectionCats = allCategories.filter(c => c.section_type === sectionType);
+  if (!container) return;
 
+  const sectionCats = allCategories.filter(c => c.section_type === sectionType);
   sectionCats.forEach(cat => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -95,16 +107,18 @@ function renderFilterButtons(sectionType, containerId) {
   });
 
   container.addEventListener("click", (e) => {
-    if (!e.target.classList.contains("filter-btn")) return;
+    const btn = e.target.closest(".filter-btn");
+    if (!btn) return;
     container.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
-    e.target.classList.add("active");
-    renderWorks(sectionType, e.target.dataset.category);
+    btn.classList.add("active");
+    renderWorks(sectionType, btn.dataset.category);
   });
 }
 
 function renderWorks(sectionType, categoryId) {
   const gridId = sectionType === "photography" ? "photo-grid" : "video-grid";
   const grid = document.getElementById(gridId);
+  if (!grid) return;
 
   let items = allWorks.filter(w => w.section_type === sectionType);
   if (categoryId !== "all") {
@@ -133,10 +147,18 @@ function renderWorks(sectionType, categoryId) {
       `;
     } else {
       card.className = "video-card";
-      const thumb = item.thumbnail_url || "";
-      const thumbMarkup = thumb
-        ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />`
-        : `<video src="${escapeHtml(item.media_url)}" muted preload="metadata"></video>`;
+      const ytThumb = getYoutubeThumbnail(item.media_url);
+      const thumb = item.thumbnail_url || ytThumb || "";
+      const isDirectVideo = /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(item.media_url || "");
+
+      let thumbMarkup = "";
+      if (thumb) {
+        thumbMarkup = `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />`;
+      } else if (isDirectVideo) {
+        thumbMarkup = `<video src="${escapeHtml(item.media_url)}" muted preload="metadata"></video>`;
+      } else {
+        thumbMarkup = `<div class="video-placeholder"><span>Video Reel</span></div>`;
+      }
 
       card.innerHTML = `
         <div class="video-thumb-wrap">
@@ -155,15 +177,17 @@ function renderWorks(sectionType, categoryId) {
   });
 }
 
-// 3. Lightbox لعرض الصور والفيديوهات (MP4 أو روابط YouTube/Vimeo)
+// 3. Lightbox لعرض الصور والفيديوهات
 function initLightbox() {
   const lightbox = document.getElementById("media-lightbox");
   const closeBtn = document.getElementById("lightbox-close");
+  if (!lightbox || !closeBtn) return;
 
   const closeModal = () => {
     lightbox.classList.remove("open");
     lightbox.setAttribute("aria-hidden", "true");
-    document.getElementById("lightbox-media-container").innerHTML = "";
+    const mediaContainer = document.getElementById("lightbox-media-container");
+    if (mediaContainer) mediaContainer.innerHTML = "";
   };
 
   closeBtn.addEventListener("click", closeModal);
@@ -178,6 +202,7 @@ function initLightbox() {
 function openLightbox(item, catName) {
   const lightbox = document.getElementById("media-lightbox");
   const mediaContainer = document.getElementById("lightbox-media-container");
+  if (!lightbox || !mediaContainer) return;
 
   document.getElementById("lightbox-category").textContent = catName;
   document.getElementById("lightbox-title").textContent = item.title;
@@ -198,18 +223,33 @@ function openLightbox(item, catName) {
   lightbox.setAttribute("aria-hidden", "false");
 }
 
+function extractYoutubeId(url) {
+  if (!url) return null;
+  const match = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+function getYoutubeThumbnail(url) {
+  const id = extractYoutubeId(url);
+  return id ? `https://img.youtube.com/vi/${id}/hqdefault.jpg` : null;
+}
+
 function getVideoEmbedUrl(url) {
   if (!url) return null;
-  const ytMatch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  if (ytMatch) return `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1`;
-  const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
+  const ytId = extractYoutubeId(url);
+  if (ytId) return `https://www.youtube.com/embed/${ytId}?autoplay=1`;
+
+  const vimeoMatch = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
   if (vimeoMatch) return `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1`;
+
   return null;
 }
 
 // 4. نموذج البريف (حفظ في Supabase + إرسال إيميل Non-blocking)
 function initBriefForm() {
   const form = document.getElementById("brief-form");
+  if (!form) return;
+
   const btn = document.getElementById("brief-submit-btn");
   const feedback = document.getElementById("brief-feedback");
 
@@ -236,11 +276,9 @@ function initBriefForm() {
     btn.textContent = "Sending Brief...";
 
     try {
-      // الخطوة أ: الحفظ الأساسي في Supabase
       const { error } = await supabaseClient.from("briefs").insert([payload]);
       if (error) throw error;
 
-      // الخطوة ب: إرسال إشعار الإيميل في الخلفية دون تعطيل نجاح العملية
       sendEmailNotificationNonBlocking(payload);
 
       feedback.className = "form-feedback success";
@@ -276,10 +314,7 @@ function sendEmailNotificationNonBlocking(payload) {
 
 function escapeHtml(str) {
   if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """)
-    .replace(/'/g, "'");
+  const div = document.createElement("div");
+  div.textContent = String(str);
+  return div.innerHTML;
 }
