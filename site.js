@@ -1,9 +1,12 @@
-// site.js - Public Portfolio Logic for Asmaa
+// site.js - Public Portfolio Logic for visualsbyasmaa
 
 let allCategories = [];
 let allWorks = [];
+const vimeoThumbCache = new Map();
 
 document.addEventListener("DOMContentLoaded", async () => {
+  applySiteBranding();
+
   const yearEl = document.getElementById("current-year");
   if (yearEl) yearEl.textContent = new Date().getFullYear();
 
@@ -20,6 +23,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadCategoriesAndWorks()
   ]);
 });
+
+function applySiteBranding() {
+  const siteName = APP_CONFIG?.CLIENT_NAME || "visualsbyasmaa";
+  if (document.title) {
+    document.title = document.title.replace(/Asmaa/gi, siteName);
+  }
+  const brandLogo = document.querySelector(".brand-logo, .site-logo, header a[href='#top'], header a[href='index.html']");
+  if (brandLogo && brandLogo.textContent.trim().toLowerCase() === "asmaa") {
+    brandLogo.textContent = siteName;
+  }
+}
 
 // 1. تحميل إعدادات الموقع من Supabase
 async function loadSiteSettings() {
@@ -148,16 +162,18 @@ function renderWorks(sectionType, categoryId) {
     } else {
       card.className = "video-card";
       const ytThumb = getYoutubeThumbnail(item.media_url);
-      const thumb = item.thumbnail_url || ytThumb || "";
+      const vimeoId = extractVimeoId(item.media_url);
+      const cachedVimeoThumb = vimeoId ? vimeoThumbCache.get(vimeoId) : null;
+      const thumb = item.thumbnail_url || ytThumb || cachedVimeoThumb || "";
       const isDirectVideo = /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(item.media_url || "");
 
       let thumbMarkup = "";
       if (thumb) {
-        thumbMarkup = `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />`;
+        thumbMarkup = `<img class="video-poster-img" src="${escapeHtml(thumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />`;
       } else if (isDirectVideo) {
-        thumbMarkup = `<video src="${escapeHtml(item.media_url)}" muted preload="metadata"></video>`;
+        thumbMarkup = `<video class="video-poster-frame" src="${escapeHtml(item.media_url)}#t=0.5" muted playsinline preload="metadata"></video>`;
       } else {
-        thumbMarkup = `<div class="video-placeholder"><span>Video Reel</span></div>`;
+        thumbMarkup = `<div class="video-poster-fallback"></div>`;
       }
 
       card.innerHTML = `
@@ -170,6 +186,34 @@ function renderWorks(sectionType, categoryId) {
           <span class="card-badge">${escapeHtml(catName)}</span>
         </div>
       `;
+
+      // التقاط فريم حقيقي للفيديو المباشر لو مفيش صورة ثامب نيل
+      if (!thumb && isDirectVideo) {
+        const vidEl = card.querySelector("video.video-poster-frame");
+        if (vidEl) {
+          vidEl.addEventListener("loadeddata", () => {
+            try {
+              vidEl.currentTime = Math.min(1, (vidEl.duration || 2) * 0.25);
+            } catch (_) {}
+          }, { once: true });
+        }
+      }
+
+      // سحب ثامب نيل Vimeo تلقائياً وتحديث الكارت
+      if (!item.thumbnail_url && !ytThumb && vimeoId && !cachedVimeoThumb) {
+        fetchVimeoThumbnail(vimeoId).then(vThumb => {
+          if (!vThumb) return;
+          vimeoThumbCache.set(vimeoId, vThumb);
+          const wrap = card.querySelector(".video-thumb-wrap");
+          if (wrap && !wrap.querySelector("img")) {
+            wrap.insertAdjacentHTML(
+              "afterbegin",
+              `<img class="video-poster-img" src="${escapeHtml(vThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />`
+            );
+            wrap.querySelector(".video-poster-fallback")?.remove();
+          }
+        });
+      }
     }
 
     card.addEventListener("click", () => openLightbox(item, catName));
@@ -234,13 +278,30 @@ function getYoutubeThumbnail(url) {
   return id ? `https://img.youtube.com/vi/${id}/hqdefault.jpg` : null;
 }
 
+function extractVimeoId(url) {
+  if (!url) return null;
+  const match = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  return match ? match[1] : null;
+}
+
+async function fetchVimeoThumbnail(vimeoId) {
+  try {
+    const res = await fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(`https://vimeo.com/${vimeoId}`)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.thumbnail_url || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function getVideoEmbedUrl(url) {
   if (!url) return null;
   const ytId = extractYoutubeId(url);
   if (ytId) return `https://www.youtube.com/embed/${ytId}?autoplay=1`;
 
-  const vimeoMatch = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-  if (vimeoMatch) return `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1`;
+  const vimeoId = extractVimeoId(url);
+  if (vimeoId) return `https://player.vimeo.com/video/${vimeoId}?autoplay=1`;
 
   return null;
 }
@@ -305,7 +366,7 @@ function sendEmailNotificationNonBlocking(payload) {
     body: JSON.stringify({
       access_key: emailCfg.accessKey,
       subject: `New Project Brief from ${payload.client_name} (${payload.project_type})`,
-      from_name: "Asmaa Portfolio CMS",
+      from_name: "visualsbyasmaa CMS",
       replyto: payload.client_email,
       ...payload
     })
