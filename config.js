@@ -3,8 +3,8 @@
 
 const APP_CONFIG = {
   // 1. بيانات اتصال Supabase
-  SUPABASE_URL: "https://YOUR_PROJECT_ID.supabase.co",
-  SUPABASE_ANON_KEY: "YOUR_SUPABASE_ANON_KEY",
+  SUPABASE_URL: "https://corjopfwfqpckstpbehe.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_B1EYafbHtS-kPMNaYlYn-A_ADNCGYsb",
   STORAGE_BUCKET: "asmaa-media",
 
   // 2. بيانات الهوية والتواصل
@@ -20,10 +20,9 @@ const APP_CONFIG = {
   },
 
   // 4. خدمة إرسال إشعارات البريف للإيميل (اختياري - يعمل كـ Non-blocking)
-  // يمكنك استخدام Web3Forms (مجاني بمفتاح عام آمن للواجهة) أو EmailJS
   EMAIL_SERVICE: {
-    provider: "web3forms", // أو "none" لحفظ البريف في Supabase فقط حالياً
-    accessKey: ""          // ضع مفتاح Web3Forms هنا لاحقاً إن رغبت
+    provider: "web3forms",
+    accessKey: ""
   }
 };
 
