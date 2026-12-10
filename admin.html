@@ -1,264 +1,494 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Asmaa CMS | VOID Admin Panel</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="admin.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-</head>
-<body>
+// admin.js - Asmaa Client CMS under VOID SUPER ADMIN
 
-  <!-- Login Screen -->
-  <div id="login-view" class="login-wrapper">
-    <div class="login-card">
-      <span class="login-eyebrow">VOID SUPER ADMIN / CLIENT CMS</span>
-      <h1>Asmaa Studio</h1>
-      <p class="login-sub">Sign in to manage photography, videos, categories, and incoming briefs.</p>
+let cmsCategories = [];
+let cmsWorks = [];
+let cmsBriefs = [];
+let activeWorkFilter = "all";
 
-      <form id="login-form" onsubmit="return false;" novalidate>
-        <div class="form-group">
-          <label for="login-email">Email</label>
-          <input type="email" id="login-email" value="asmaaabdelrahmn@gmail.com" required />
+document.addEventListener("DOMContentLoaded", async () => {
+  initAuthEvents();
+  initNavigationEvents();
+  initWorksEvents();
+  initCategoriesEvents();
+  initSettingsEvents();
+
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (session?.user) {
+    showDashboard(session.user);
+  } else {
+    showLogin();
+  }
+
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    if (session?.user) {
+      showDashboard(session.user);
+    } else {
+      showLogin();
+    }
+  });
+});
+
+function showToast(message) {
+  const toast = document.getElementById("global-toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+function showLogin() {
+  document.getElementById("login-view").style.display = "flex";
+  document.getElementById("dashboard-view").style.display = "none";
+}
+
+async function showDashboard(user) {
+  document.getElementById("login-view").style.display = "none";
+  document.getElementById("dashboard-view").style.display = "flex";
+  document.getElementById("admin-user-email").textContent = user.email;
+
+  await Promise.all([
+    loadCmsCategories(),
+    loadCmsWorks(),
+    loadCmsBriefs(),
+    loadCmsSettings()
+  ]);
+}
+
+// ==========================================
+// 1. AUTHENTICATION
+// ==========================================
+function initAuthEvents() {
+  const loginForm = document.getElementById("login-form");
+  const errorBox = document.getElementById("login-error");
+  const loginBtn = document.getElementById("login-btn");
+
+  loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorBox.textContent = "";
+
+    const email = document.getElementById("login-email").value.trim();
+    const password = document.getElementById("login-password").value;
+
+    if (!email || !password) {
+      errorBox.textContent = "Please enter both email and password.";
+      return;
+    }
+
+    loginBtn.disabled = true;
+    loginBtn.textContent = "Signing in...";
+
+    try {
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    } catch (err) {
+      errorBox.textContent = err.message || "Authentication failed.";
+    } finally {
+      loginBtn.disabled = false;
+      loginBtn.textContent = "Sign In";
+    }
+  });
+
+  document.getElementById("logout-btn").addEventListener("click", async () => {
+    await supabaseClient.auth.signOut();
+  });
+}
+
+// ==========================================
+// 2. NAVIGATION TABS
+// ==========================================
+function initNavigationEvents() {
+  document.querySelectorAll(".sidebar-nav .nav-item").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const targetTab = btn.dataset.tab;
+      document.querySelectorAll(".sidebar-nav .nav-item").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+
+      document.querySelectorAll(".cms-tab").forEach(tab => tab.classList.remove("active"));
+      document.getElementById(`tab-${targetTab}`).classList.add("active");
+    });
+  });
+}
+
+// ==========================================
+// 3. CATEGORIES
+// ==========================================
+function initCategoriesEvents() {
+  const sectionSelect = document.getElementById("work-section");
+  sectionSelect.addEventListener("change", () => {
+    populateWorkCategoryDropdown(sectionSelect.value);
+    toggleThumbnailField(sectionSelect.value);
+  });
+
+  document.getElementById("category-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const section_type = document.getElementById("cat-section").value;
+    const name = document.getElementById("cat-name").value.trim();
+    const sort_order = parseInt(document.getElementById("cat-sort").value || "0", 10);
+
+    if (!name) return showToast("Category name is required.");
+
+    const { error } = await supabaseClient.from("categories").insert([{ section_type, name, sort_order }]);
+    if (error) return showToast("Error adding category: " + error.message);
+
+    document.getElementById("cat-name").value = "";
+    showToast("Category created.");
+    await loadCmsCategories();
+  });
+}
+
+async function loadCmsCategories() {
+  const { data, error } = await supabaseClient
+    .from("categories")
+    .select("*")
+    .order("section_type", { ascending: true })
+    .order("sort_order", { ascending: true });
+
+  if (error) return showToast("Failed to load categories: " + error.message);
+  cmsCategories = data || [];
+  renderCmsCategories();
+  populateWorkCategoryDropdown(document.getElementById("work-section").value);
+}
+
+function populateWorkCategoryDropdown(sectionType, selectedId = "") {
+  const select = document.getElementById("work-category");
+  const filtered = cmsCategories.filter(c => c.section_type === sectionType);
+  select.innerHTML = `<option value="">-- Uncategorized --</option>`;
+  filtered.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = c.name;
+    if (c.id === selectedId) opt.selected = true;
+    select.appendChild(opt);
+  });
+}
+
+function renderCmsCategories() {
+  const container = document.getElementById("categories-list");
+  if (cmsCategories.length === 0) {
+    container.innerHTML = `<p class="help-text">No categories found.</p>`;
+    return;
+  }
+
+  container.innerHTML = "";
+  cmsCategories.forEach(cat => {
+    const row = document.createElement("div");
+    row.className = "list-item";
+    row.innerHTML = `
+      <div class="list-item-info">
+        <h4>${escapeHtml(cat.name)}</h4>
+        <div class="list-item-meta">
+          <span class="tag-pill">${escapeHtml(cat.section_type)}</span>
+          <span>Order: ${cat.sort_order}</span>
         </div>
-        <div class="form-group">
-          <label for="login-password">Password</label>
-          <input type="password" id="login-password" placeholder="Enter password" required />
+      </div>
+      <div class="list-item-actions">
+        <button type="button" class="btn btn-danger btn-sm" data-del-cat="${cat.id}">Delete</button>
+      </div>
+    `;
+    row.querySelector(`[data-del-cat="${cat.id}"]`).addEventListener("click", async () => {
+      const { error } = await supabaseClient.from("categories").delete().eq("id", cat.id);
+      if (error) return showToast("Delete error: " + error.message);
+      showToast("Category deleted.");
+      await loadCmsCategories();
+    });
+    container.appendChild(row);
+  });
+}
+
+// ==========================================
+// 4. WORKS (PHOTOGRAPHY & VIDEOS) + STORAGE UPLOAD + FALLBACK
+// ==========================================
+function toggleThumbnailField(sectionType) {
+  const thumbGroup = document.getElementById("thumbnail-group");
+  thumbGroup.style.display = sectionType === "videos" ? "block" : "none";
+}
+
+function initWorksEvents() {
+  toggleThumbnailField(document.getElementById("work-section").value);
+
+  document.querySelectorAll("[data-filter-section]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-filter-section]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeWorkFilter = btn.dataset.filterSection;
+      renderCmsWorks();
+    });
+  });
+
+  // Upload main media file to Supabase Storage
+  document.getElementById("upload-media-btn").addEventListener("click", async () => {
+    const fileInput = document.getElementById("work-file");
+    const statusEl = document.getElementById("upload-status");
+    const file = fileInput.files?.[0];
+    if (!file) return showToast("Choose an image or video file first.");
+
+    statusEl.textContent = "Uploading file...";
+    try {
+      const publicUrl = await uploadFileToBucket(file, "works");
+      document.getElementById("work-media-url").value = publicUrl;
+      statusEl.textContent = "Uploaded successfully! URL populated.";
+      showToast("Media uploaded to Storage.");
+    } catch (err) {
+      statusEl.textContent = "Upload failed. You can paste a direct URL manually below.";
+      showToast("Upload fallback: paste URL manually.");
+    }
+  });
+
+  // Upload video thumbnail file to Supabase Storage
+  document.getElementById("upload-thumb-btn").addEventListener("click", async () => {
+    const fileInput = document.getElementById("work-thumb-file");
+    const file = fileInput.files?.[0];
+    if (!file) return showToast("Choose a thumbnail image first.");
+
+    try {
+      const publicUrl = await uploadFileToBucket(file, "thumbnails");
+      document.getElementById("work-thumb-url").value = publicUrl;
+      showToast("Thumbnail uploaded.");
+    } catch (err) {
+      showToast("Thumbnail upload failed; paste URL manually.");
+    }
+  });
+
+  // Save or Update Work
+  document.getElementById("work-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("work-id").value;
+    const payload = {
+      section_type: document.getElementById("work-section").value,
+      category_id: document.getElementById("work-category").value || null,
+      title: document.getElementById("work-title").value.trim(),
+      description: document.getElementById("work-description").value.trim(),
+      media_url: document.getElementById("work-media-url").value.trim(),
+      thumbnail_url: document.getElementById("work-thumb-url").value.trim() || null,
+      sort_order: parseInt(document.getElementById("work-sort").value || "0", 10),
+      is_featured: document.getElementById("work-featured").checked
+    };
+
+    if (!payload.title || !payload.media_url) {
+      return showToast("Title and Media URL (or uploaded file) are required.");
+    }
+
+    let result;
+    if (id) {
+      result = await supabaseClient.from("works").update(payload).eq("id", id);
+    } else {
+      result = await supabaseClient.from("works").insert([payload]);
+    }
+
+    if (result.error) return showToast("Save error: " + result.error.message);
+
+    showToast(id ? "Work updated." : "Work published.");
+    resetWorkForm();
+    await loadCmsWorks();
+  });
+
+  document.getElementById("cancel-work-edit-btn").addEventListener("click", resetWorkForm);
+}
+
+async function uploadFileToBucket(file, folder) {
+  const bucket = APP_CONFIG.STORAGE_BUCKET || "asmaa-media";
+  const ext = file.name.split(".").pop() || "bin";
+  const cleanName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const path = `${folder}/${cleanName}`;
+
+  const { error } = await supabaseClient.storage
+    .from(bucket)
+    .upload(path, file, { cacheControl: "3600", upsert: false });
+
+  if (error) throw error;
+
+  const { data } = supabaseClient.storage.from(bucket).getPublicUrl(path);
+  return data.publicUrl;
+}
+
+function resetWorkForm() {
+  document.getElementById("work-id").value = "";
+  document.getElementById("work-form").reset();
+  document.getElementById("upload-status").textContent = "";
+  document.getElementById("work-form-title").textContent = "Add New Work";
+  document.getElementById("save-work-btn").textContent = "Save Work";
+  document.getElementById("cancel-work-edit-btn").style.display = "none";
+  populateWorkCategoryDropdown(document.getElementById("work-section").value);
+  toggleThumbnailField(document.getElementById("work-section").value);
+}
+
+async function loadCmsWorks() {
+  const { data, error } = await supabaseClient
+    .from("works")
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: false });
+
+  if (error) return showToast("Failed to load works: " + error.message);
+  cmsWorks = data || [];
+  renderCmsWorks();
+}
+
+function renderCmsWorks() {
+  const container = document.getElementById("works-list");
+  const filtered = activeWorkFilter === "all"
+    ? cmsWorks
+    : cmsWorks.filter(w => w.section_type === activeWorkFilter);
+
+  document.getElementById("works-count").textContent = filtered.length;
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<p class="help-text">No works in this view yet.</p>`;
+    return;
+  }
+
+  container.innerHTML = "";
+  filtered.forEach(item => {
+    const cat = cmsCategories.find(c => c.id === item.category_id);
+    const row = document.createElement("div");
+    row.className = "list-item";
+    row.innerHTML = `
+      <div class="list-item-info">
+        <h4>${escapeHtml(item.title)}</h4>
+        <div class="list-item-meta">
+          <span class="tag-pill">${escapeHtml(item.section_type)}</span>
+          ${cat ? `<span>${escapeHtml(cat.name)}</span> • ` : ""}
+          <span>Order: ${item.sort_order}</span>
         </div>
-        <button type="submit" id="login-btn" class="btn btn-primary btn-full">Sign In</button>
-        <div id="login-error" class="alert error" role="alert"></div>
-      </form>
-
-      <div class="login-footer">
-        <a href="index.html">← Back to Public Portfolio</a>
-        <span>POWERED BY VOID</span>
       </div>
-    </div>
-  </div>
-
-  <!-- Dashboard Screen -->
-  <div id="dashboard-view" class="cms-shell" style="display: none;">
-    <aside class="sidebar">
-      <div class="sidebar-brand">
-        <h2>Asmaa CMS</h2>
-        <span>VOID CLIENT PANEL</span>
+      <div class="list-item-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-edit-work="${item.id}">Edit</button>
+        <button type="button" class="btn btn-danger btn-sm" data-del-work="${item.id}">Delete</button>
       </div>
+    `;
 
-      <nav class="sidebar-nav">
-        <button type="button" class="nav-item active" data-tab="works">Works (Photos & Videos)</button>
-        <button type="button" class="nav-item" data-tab="categories">Categories</button>
-        <button type="button" class="nav-item" data-tab="briefs">
-          Briefs Inbox <span id="unread-briefs-badge" class="badge">0</span>
+    row.querySelector(`[data-edit-work="${item.id}"]`).addEventListener("click", () => {
+      document.getElementById("work-id").value = item.id;
+      document.getElementById("work-section").value = item.section_type;
+      populateWorkCategoryDropdown(item.section_type, item.category_id || "");
+      toggleThumbnailField(item.section_type);
+      document.getElementById("work-title").value = item.title;
+      document.getElementById("work-description").value = item.description || "";
+      document.getElementById("work-media-url").value = item.media_url;
+      document.getElementById("work-thumb-url").value = item.thumbnail_url || "";
+      document.getElementById("work-sort").value = item.sort_order ?? 0;
+      document.getElementById("work-featured").checked = Boolean(item.is_featured);
+      document.getElementById("work-form-title").textContent = "Edit Work";
+      document.getElementById("save-work-btn").textContent = "Update Work";
+      document.getElementById("cancel-work-edit-btn").style.display = "inline-block";
+    });
+
+    row.querySelector(`[data-del-work="${item.id}"]`).addEventListener("click", async () => {
+      const { error } = await supabaseClient.from("works").delete().eq("id", item.id);
+      if (error) return showToast("Delete error: " + error.message);
+      showToast("Work deleted.");
+      await loadCmsWorks();
+    });
+
+    container.appendChild(row);
+  });
+}
+
+// ==========================================
+// 5. BRIEFS INBOX
+// ==========================================
+async function loadCmsBriefs() {
+  const { data, error } = await supabaseClient
+    .from("briefs")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) return showToast("Failed to load briefs: " + error.message);
+  cmsBriefs = data || [];
+  renderCmsBriefs();
+}
+
+function renderCmsBriefs() {
+  const container = document.getElementById("briefs-list");
+  const unreadCount = cmsBriefs.filter(b => !b.is_read).length;
+  document.getElementById("unread-briefs-badge").textContent = unreadCount;
+
+  if (cmsBriefs.length === 0) {
+    container.innerHTML = `<p class="help-text">No project briefs received yet.</p>`;
+    return;
+  }
+
+  container.innerHTML = "";
+  cmsBriefs.forEach(brief => {
+    const card = document.createElement("div");
+    card.className = `brief-card ${brief.is_read ? "" : "unread"}`;
+    const dateStr = new Date(brief.created_at).toLocaleDateString("en-GB");
+
+    card.innerHTML = `
+      <div class="brief-top">
+        <div>
+          <strong>${escapeHtml(brief.client_name)}</strong> <${escapeHtml(brief.client_email)}>
+          <span class="tag-pill" style="margin-left:0.5rem;">${escapeHtml(brief.project_type)}</span>
+        </div>
+        <span class="list-item-meta">${dateStr}</span>
+      </div>
+      ${brief.budget_or_date ? `<div class="list-item-meta">Timeline / Budget: ${escapeHtml(brief.budget_or_date)}</div>` : ""}
+      <p class="brief-msg">${escapeHtml(brief.message)}</p>
+      <div class="list-item-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-toggle-read="${brief.id}">
+          ${brief.is_read ? "Mark Unread" : "Mark Read"}
         </button>
-        <button type="button" class="nav-item" data-tab="settings">Site Settings</button>
-      </nav>
-
-      <div class="sidebar-footer">
-        <div id="admin-user-email" class="admin-email"></div>
-        <a href="index.html" target="_blank" class="btn btn-ghost btn-sm">View Live Site</a>
-        <button type="button" id="logout-btn" class="btn btn-danger btn-sm">Sign Out</button>
+        <button type="button" class="btn btn-danger btn-sm" data-del-brief="${brief.id}">Delete</button>
       </div>
-    </aside>
+    `;
 
-    <main class="cms-main">
-      <div id="global-toast" class="toast" role="status"></div>
+    card.querySelector(`[data-toggle-read="${brief.id}"]`).addEventListener("click", async () => {
+      const { error } = await supabaseClient
+        .from("briefs")
+        .update({ is_read: !brief.is_read })
+        .eq("id", brief.id);
+      if (!error) await loadCmsBriefs();
+    });
 
-      <!-- TAB 1: WORKS (Photography & Videos) -->
-      <section id="tab-works" class="cms-tab active">
-        <div class="tab-header">
-          <div>
-            <h1>Photography & Videos</h1>
-            <p>Add, edit, or remove visual works. Photography appears first, followed by Videos.</p>
-          </div>
-          <div class="section-switch">
-            <button type="button" class="filter-chip active" data-filter-section="all">All Works</button>
-            <button type="button" class="filter-chip" data-filter-section="photography">Photography</button>
-            <button type="button" class="filter-chip" data-filter-section="videos">Videos</button>
-          </div>
-        </div>
+    card.querySelector(`[data-del-brief="${brief.id}"]`).addEventListener("click", async () => {
+      const { error } = await supabaseClient.from("briefs").delete().eq("id", brief.id);
+      if (!error) {
+        showToast("Brief removed.");
+        await loadCmsBriefs();
+      }
+    });
 
-        <div class="cms-grid-2">
-          <!-- Add / Edit Work Form -->
-          <div class="panel">
-            <h2 id="work-form-title">Add New Work</h2>
-            <form id="work-form" onsubmit="return false;" novalidate>
-              <input type="hidden" id="work-id" />
+    container.appendChild(card);
+  });
+}
 
-              <div class="form-group">
-                <label for="work-section">Section *</label>
-                <select id="work-section" required>
-                  <option value="photography">Photography (Primary)</option>
-                  <option value="videos">Videos</option>
-                </select>
-              </div>
+// ==========================================
+// 6. SITE SETTINGS
+// ==========================================
+async function loadCmsSettings() {
+  const { data } = await supabaseClient.from("site_settings").select("*").eq("id", 1).single();
+  if (!data) return;
 
-              <div class="form-group">
-                <label for="work-category">Category</label>
-                <select id="work-category">
-                  <option value="">-- Uncategorized --</option>
-                </select>
-              </div>
+  document.getElementById("set-hero-subtitle").value = data.hero_subtitle || "";
+  document.getElementById("set-about-text").value = data.about_text || "";
+  document.getElementById("set-contact-email").value = data.contact_email || "asmaaabdelrahmn@gmail.com";
+  document.getElementById("set-instagram").value = data.instagram_url || "";
+  document.getElementById("set-behance").value = data.behance_url || "";
+}
 
-              <div class="form-group">
-                <label for="work-title">Title *</label>
-                <input type="text" id="work-title" placeholder="e.g. Golden Hour Editorial" required />
-              </div>
+function initSettingsEvents() {
+  document.getElementById("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      hero_subtitle: document.getElementById("set-hero-subtitle").value.trim(),
+      about_text: document.getElementById("set-about-text").value.trim(),
+      contact_email: document.getElementById("set-contact-email").value.trim(),
+      instagram_url: document.getElementById("set-instagram").value.trim(),
+      behance_url: document.getElementById("set-behance").value.trim(),
+      updated_at: new Date().toISOString()
+    };
 
-              <div class="form-group">
-                <label for="work-description">Description / Notes</label>
-                <textarea id="work-description" rows="2" placeholder="Optional caption or shoot details..."></textarea>
-              </div>
+    const { error } = await supabaseClient.from("site_settings").update(payload).eq("id", 1);
+    if (error) return showToast("Settings update error: " + error.message);
+    showToast("Site settings saved.");
+  });
+}
 
-              <!-- Media Upload + Manual URL Fallback -->
-              <div class="form-group">
-                <label for="work-file">Upload File to Supabase Storage (Image or Video)</label>
-                <input type="file" id="work-file" accept="image/*,video/*" />
-                <button type="button" id="upload-media-btn" class="btn btn-secondary btn-sm" style="margin-top: 0.5rem;">
-                  Upload Selected File
-                </button>
-                <span id="upload-status" class="help-text"></span>
-              </div>
-
-              <div class="form-group">
-                <label for="work-media-url">Media URL (Auto-filled on upload or paste direct/YouTube/Vimeo URL) *</label>
-                <input type="url" id="work-media-url" placeholder="https://..." required />
-              </div>
-
-              <div class="form-group" id="thumbnail-group">
-                <label for="work-thumb-file">Video Thumbnail (Optional File Upload)</label>
-                <input type="file" id="work-thumb-file" accept="image/*" />
-                <button type="button" id="upload-thumb-btn" class="btn btn-secondary btn-sm" style="margin-top: 0.5rem;">
-                  Upload Thumbnail
-                </button>
-                <label for="work-thumb-url" style="margin-top: 0.6rem;">Thumbnail URL (Fallback / Manual)</label>
-                <input type="url" id="work-thumb-url" placeholder="https://..." />
-              </div>
-
-              <div class="form-row-inline">
-                <div class="form-group flex-1">
-                  <label for="work-sort">Sort Order</label>
-                  <input type="number" id="work-sort" value="0" />
-                </div>
-                <div class="form-group checkbox-group">
-                  <label>
-                    <input type="checkbox" id="work-featured" />
-                    Featured Item
-                  </label>
-                </div>
-              </div>
-
-              <div class="form-actions">
-                <button type="submit" id="save-work-btn" class="btn btn-primary">Save Work</button>
-                <button type="button" id="cancel-work-edit-btn" class="btn btn-ghost" style="display: none;">Cancel Edit</button>
-              </div>
-            </form>
-          </div>
-
-          <!-- Works List -->
-          <div class="panel">
-            <h2>Published Works (<span id="works-count">0</span>)</h2>
-            <div id="works-list" class="items-list">Loading...</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: CATEGORIES -->
-      <section id="tab-categories" class="cms-tab">
-        <div class="tab-header">
-          <div>
-            <h1>Categories</h1>
-            <p>Organize filter tabs inside Photography and Videos sections.</p>
-          </div>
-        </div>
-
-        <div class="cms-grid-2">
-          <div class="panel">
-            <h2>Add Category</h2>
-            <form id="category-form" onsubmit="return false;" novalidate>
-              <div class="form-group">
-                <label for="cat-section">Target Section *</label>
-                <select id="cat-section" required>
-                  <option value="photography">Photography</option>
-                  <option value="videos">Videos</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="cat-name">Category Name *</label>
-                <input type="text" id="cat-name" placeholder="e.g. Fashion, Reels, Portraits" required />
-              </div>
-              <div class="form-group">
-                <label for="cat-sort">Sort Order</label>
-                <input type="number" id="cat-sort" value="0" />
-              </div>
-              <button type="submit" class="btn btn-primary">Create Category</button>
-            </form>
-          </div>
-
-          <div class="panel">
-            <h2>Existing Categories</h2>
-            <div id="categories-list" class="items-list">Loading...</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: BRIEFS INBOX -->
-      <section id="tab-briefs" class="cms-tab">
-        <div class="tab-header">
-          <div>
-            <h1>Project Briefs Inbox</h1>
-            <p>Client inquiries submitted through the public portfolio form.</p>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div id="briefs-list" class="briefs-list">Loading briefs...</div>
-        </div>
-      </section>
-
-      <!-- TAB 4: SITE SETTINGS -->
-      <section id="tab-settings" class="cms-tab">
-        <div class="tab-header">
-          <div>
-            <h1>Site Settings & Bio</h1>
-            <p>Update public hero subtitle, about bio, contact email, and social links.</p>
-          </div>
-        </div>
-
-        <div class="panel max-w-700">
-          <form id="settings-form" onsubmit="return false;" novalidate>
-            <div class="form-group">
-              <label for="set-hero-subtitle">Hero Subtitle</label>
-              <input type="text" id="set-hero-subtitle" />
-            </div>
-            <div class="form-group">
-              <label for="set-about-text">About Asmaa Bio</label>
-              <textarea id="set-about-text" rows="5"></textarea>
-            </div>
-            <div class="form-group">
-              <label for="set-contact-email">Notification / Contact Email</label>
-              <input type="email" id="set-contact-email" />
-            </div>
-            <div class="form-row-inline">
-              <div class="form-group flex-1">
-                <label for="set-instagram">Instagram URL</label>
-                <input type="url" id="set-instagram" placeholder="https://instagram.com/..." />
-              </div>
-              <div class="form-group flex-1">
-                <label for="set-behance">Behance / Portfolio URL</label>
-                <input type="url" id="set-behance" placeholder="https://behance.net/..." />
-              </div>
-            </div>
-            <button type="submit" class="btn btn-primary">Save Settings</button>
-          </form>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <script src="config.js"></script>
-  <script src="admin.js"></script>
-</body>
-</html>
+function escapeHtml(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, """)
+    .replace(/'/g, "'");
+}
