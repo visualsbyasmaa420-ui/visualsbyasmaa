@@ -346,7 +346,7 @@ function renderCmsWorks() {
         <h4>${escapeHtml(item.title)}</h4>
         <div class="list-item-meta">
           <span class="tag-pill">${escapeHtml(item.section_type)}</span>
-          ${cat ? `<span>${escapeHtml(cat.name)}</span> • ` : ""}
+          ${cat ? `<span>${escapeHtml(cat.name)}</span> - ` : ""}
           <span>Order: ${item.sort_order}</span>
         </div>
       </div>
@@ -416,7 +416,7 @@ function renderCmsBriefs() {
     card.innerHTML = `
       <div class="brief-top">
         <div>
-          <strong>${escapeHtml(brief.client_name)}</strong> <${escapeHtml(brief.client_email)}>
+          <strong>${escapeHtml(brief.client_name)}</strong> (${escapeHtml(brief.client_email)})
           <span class="tag-pill" style="margin-left:0.5rem;">${escapeHtml(brief.project_type)}</span>
         </div>
         <span class="list-item-meta">${dateStr}</span>
@@ -485,10 +485,7 @@ function initSettingsEvents() {
 
 function escapeHtml(str) {
   if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """)
-    .replace(/'/g, "'");
+  const div = document.createElement("div");
+  div.textContent = String(str);
+  return div.innerHTML;
 }
